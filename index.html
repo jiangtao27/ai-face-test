@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI 读心术 (GitHub版)</title>
+    <style>
+        body { margin: 0; padding: 0; background-color: #1a1a1a; color: white; font-family: sans-serif; overflow: hidden; display: flex; flex-direction: column; height: 100vh; }
+        #video-container { position: relative; width: 100%; flex: 1; display: flex; justify-content: center; align-items: center; overflow: hidden; background: #000; }
+        video { position: absolute; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+        #ui-layer { position: absolute; bottom: 0; left: 0; width: 100%; background: linear-gradient(to top, rgba(0,0,0,0.9), rgba(0,0,0,0)); padding: 30px 20px; box-sizing: border-box; z-index: 10; min-height: 30vh; display: flex; flex-direction: column; justify-content: flex-end; text-align: center; }
+        #emotion-tag { font-size: 32px; font-weight: 800; color: #FFD700; margin-bottom: 15px; text-shadow: 0 2px 5px rgba(0,0,0,0.5); }
+        #ai-comment { font-size: 18px; line-height: 1.5; color: #fff; background: rgba(255, 255, 255, 0.15); padding: 15px; border-radius: 15px; backdrop-filter: blur(5px); border: 1px solid rgba(255,255,255,0.2); min-height: 60px; display: flex; align-items: center; justify-content: center; }
+        #start-btn { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 15px 40px; background: #4facfe; color: white; border: none; border-radius: 50px; font-size: 20px; z-index: 100; cursor: pointer; box-shadow: 0 4px 15px rgba(79, 172, 254, 0.4); }
+        #loading { display: none; position: fixed; top: 40%; left: 50%; transform: translate(-50%, -50%); font-size: 16px; color: #aaa; z-index: 90; }
+    </style>
+    <!-- 引入 face-api.js -->
+    <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+</head>
+<body>
+
+    <button id="start-btn" onclick="init()">点击开始体验</button>
+    <div id="loading">正在从 GitHub 加载 AI 模型...<br>请耐心等待 10-20 秒</div>
+
+    <div id="video-container">
+        <video id="video" autoplay muted playsinline></video>
+    </div>
+
+    <div id="ui-layer" style="display:none;">
+        <div id="emotion-tag">准备中...</div>
+        <div id="ai-comment">AI 正在观察你的表情...</div>
+    </div>
+
+    <script>
+        // 文案库
+        const commentsLibrary = {
+            neutral: ["你现在的表情很平静，是在思考人生吗？", "发呆中... 大脑正在休息。", "保持这个高冷的表情，很酷。", "看起来心如止水。"],
+            happy: ["笑得这么开心，是有什么好事吗？", "你的笑容很有感染力！", "保持微笑，好运会来找你。", "看到你笑，我也想笑了。"],
+            sad: ["别难过，一切都会好起来的。", "抱抱你，虽然我只是个网页。", "想哭就哭出来吧，发泄一下就好。", "无论发生什么，明天又是新的一天。"],
+            angry: ["消消气，生气对身体不好。", "深呼吸，世界如此美妙。", "别为了不值得的人或事生气。", "冷静一下，喝口水吧。"],
+            surprised: ["哇！看到了什么这么惊讶？", "你的眼睛瞪得好大！", "是不是听到了什么大八卦？", "淡定，淡定，基操勿6。"],
+            fearful: ["别怕，我在呢！", "看到什么了？快把手机拿远点。", "没事没事，都是幻觉。", "深呼吸，给自己一点勇气。"],
+            disgusted: ["咦~ 你看到了什么？", "这个嫌弃的表情太真实了。", "是不是闻到了什么怪味？", "好吧，我也觉得有点难以接受。"]
+        };
+
+        let lastEmotion = '';
+        let lastUpdateTime = 0;
+
+        async function init() {
+            document.getElementById('start-btn').style.display = 'none';
+            document.getElementById('loading').style.display = 'block';
+            
+            // 使用 jsdelivr CDN 加载模型，国内速度相对较快
+            const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
+            
+            try {
+                await Promise.all([
+                    faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+                    faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL)
+                ]);
+                startVideo();
+            } catch (err) {
+                console.error(err);
+                alert("模型加载失败，请检查网络连接（可能需要科学上网）");
+                document.getElementById('start-btn').style.display = 'block';
+                document.getElementById('loading').style.display = 'none';
+            }
+        }
+
+        function startVideo() {
+            navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } })
+                .then(stream => {
+                    const video = document.getElementById('video');
+                    video.srcObject = stream;
+                    document.getElementById('loading').style.display = 'none';
+                    document.getElementById('ui-layer').style.display = 'flex';
+                    
+                    video.addEventListener('play', () => {
+                        setInterval(detectFace, 200);
+                    });
+                })
+                .catch(err => {
+                    alert("无法访问摄像头，请确保使用的是 HTTPS 链接，并在浏览器设置中允许权限。");
+                });
+        }
+
+        async function detectFace() {
+            const video = document.getElementById('video');
+            if(video.paused || video.ended) return;
+
+            const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions()).withFaceExpressions();
+
+            if (detections.length > 0) {
+                const expressions = detections[0].expressions;
+                const sorted = Object.keys(expressions).sort((a, b) => expressions[b] - expressions[a]);
+                const dominantEmotion = sorted[0];
+                
+                if (expressions[dominantEmotion] > 0.6) {
+                    updateContent(dominantEmotion);
+                }
+            }
+        }
+
+        function updateContent(emotion) {
+            const now = Date.now();
+            if (emotion === lastEmotion && (now - lastUpdateTime < 3000)) return;
+
+            const map = { neutral: "😐 平静", happy: "😄 开心", sad: "😢 悲伤", angry: "😡 生气", fearful: "😱 恐惧", disgusted: "🤢 厌恶", surprised: "😲 惊讶" };
+            document.getElementById('emotion-tag').innerText = map[emotion];
+            
+            const texts = commentsLibrary[emotion];
+            const randomText = texts[Math.floor(Math.random() * texts.length)];
+            document.getElementById('ai-comment').innerText = randomText;
+            
+            lastEmotion = emotion;
+            lastUpdateTime = now;
+        }
+    </script>
+</body>
+</html>
